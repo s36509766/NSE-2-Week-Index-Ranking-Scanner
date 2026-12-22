@@ -1,0 +1,33 @@
+name: NSE 2 Week Index Ranking Scanner
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "45 12 * * 1-5"
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install requirements
+        run: pip install -r requirements.txt
+
+      - name: Run scanner
+        env:
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+          APPS_SCRIPT_WEB_APP_URL: ${{ secrets.APPS_SCRIPT_WEB_APP_URL }}
+        run: python scanner.py
