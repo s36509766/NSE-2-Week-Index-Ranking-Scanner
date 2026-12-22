@@ -34,12 +34,19 @@ MAPPING_URL = (
     "assets/json/IndexMapping.json"
 )
 
+# FALLBACK MAPPING URL
+
+MAPPING_FALLBACK_URL = (
+    "https://liveindexsa.niftyindices.com/"
+    "assets/json/IndexMapping.json"
+)
+
 MAPPING_MAX_ATTEMPTS = 3
 MAPPING_RETRY_DELAYS = [5, 10]
 
 
 # =====================================================
-# COLOR LOGGING STYLE
+# COLOR LOGGING
 # =====================================================
 
 class ColoredFormatter(logging.Formatter):
@@ -199,148 +206,139 @@ def tradingview_url(symbol):
 
 
 # =====================================================
+# MAPPING RESPONSE PARSER
+# =====================================================
+
+def parse_mapping_records(records):
+
+    if isinstance(records, dict):
+
+        records = records.get(
+            "data",
+            records.get("d", records)
+        )
+
+        if isinstance(records, str):
+            records = json.loads(records)
+
+    if isinstance(records, dict):
+
+        records = list(records.values())
+
+    if not isinstance(records, list):
+
+        raise RuntimeError(
+            "Unexpected official mapping format"
+        )
+
+    official_names = set()
+
+    for row in records:
+
+        if not isinstance(row, dict):
+            continue
+
+        for field in (
+            "Trading_Index_Name",
+            "Index_long_name"
+        ):
+
+            value = row.get(field)
+
+            if value:
+                official_names.add(normalize(value))
+
+    if not official_names:
+
+        raise RuntimeError(
+            "Official mapping returned no index names"
+        )
+
+    return official_names
+
+
+# =====================================================
 # OFFICIAL INDEX NAME VALIDATION
 # =====================================================
 
 def get_official_index_names():
 
-    logging.info(
-        "Downloading official index mapping: %s",
-        MAPPING_URL
-    )
+    mapping_urls = [
+        MAPPING_URL,
+        MAPPING_FALLBACK_URL
+    ]
 
     last_error = None
 
-    for attempt in range(1, MAPPING_MAX_ATTEMPTS + 1):
+    for url in mapping_urls:
 
-        try:
+        logging.info(
+            "Trying mapping source: %s",
+            url
+        )
 
-            logging.info(
-                "Mapping download attempt %s/%s",
-                attempt,
-                MAPPING_MAX_ATTEMPTS
-            )
+        for attempt in range(
+            1,
+            MAPPING_MAX_ATTEMPTS + 1
+        ):
 
-            response = SESSION.get(
-                MAPPING_URL,
-                timeout=(15, 30)
-            )
+            try:
 
-            response.raise_for_status()
-
-            records = response.json()
-
-            if isinstance(records, dict):
-
-                records = records.get(
-                    "data",
-                    records.get("d", [])
+                logging.info(
+                    "Mapping attempt %s/%s",
+                    attempt,
+                    MAPPING_MAX_ATTEMPTS
                 )
 
-                if isinstance(records, str):
-                    records = json.loads(records)
-
-            if not isinstance(records, list):
-
-                raise RuntimeError(
-                    "Unexpected official index mapping format"
+                response = SESSION.get(
+                    url,
+                    timeout=(15, 30)
                 )
 
-            official_names = set()
+                response.raise_for_status()
 
-            for row in records:
+                records = response.json()
 
-                if not isinstance(row, dict):
-                    continue
-
-                for field in (
-                    "Trading_Index_Name",
-                    "Index_long_name"
-                ):
-
-                    value = row.get(field)
-
-                    if value:
-                        official_names.add(normalize(value))
-
-            if not official_names:
-
-                raise RuntimeError(
-                    "Official index mapping returned no names"
+                official_names = parse_mapping_records(
+                    records
                 )
 
-            logging.info(
-                "Official index names loaded: %s",
-                len(official_names)
-            )
+                logging.info(
+                    "Official mapping loaded: %s names",
+                    len(official_names)
+                )
 
-            return official_names
+                logging.info(
+                    "Successful mapping source: %s",
+                    url
+                )
 
-        except requests.exceptions.HTTPError as error:
+                return official_names
 
-            last_error = error
+            except Exception as error:
 
-            status_code = (
-                error.response.status_code
-                if error.response is not None
-                else None
-            )
+                last_error = error
 
-            logging.error(
-                "Mapping HTTP error on attempt %s: %s",
-                attempt,
-                error
-            )
+                logging.error(
+                    "Mapping failed: %s",
+                    error
+                )
 
-            if status_code is not None and status_code < 500:
-                break
+                if attempt < MAPPING_MAX_ATTEMPTS:
 
-        except (
-            requests.exceptions.ConnectionError,
-            requests.exceptions.Timeout
-        ) as error:
+                    delay = MAPPING_RETRY_DELAYS[
+                        attempt - 1
+                    ]
 
-            last_error = error
+                    logging.warning(
+                        "Retrying after %s seconds",
+                        delay
+                    )
 
-            logging.error(
-                "Mapping connection/DNS error on attempt %s/%s: %s",
-                attempt,
-                MAPPING_MAX_ATTEMPTS,
-                error
-            )
-
-        except (
-            ValueError,
-            RuntimeError,
-            requests.exceptions.RequestException
-        ) as error:
-
-            last_error = error
-
-            logging.error(
-                "Mapping error on attempt %s/%s: %s",
-                attempt,
-                MAPPING_MAX_ATTEMPTS,
-                error
-            )
-
-            break
-
-        if attempt < MAPPING_MAX_ATTEMPTS:
-
-            delay = MAPPING_RETRY_DELAYS[attempt - 1]
-
-            logging.warning(
-                "Mapping retrying after %s seconds",
-                delay
-            )
-
-            time.sleep(delay)
+                    time.sleep(delay)
 
     raise RuntimeError(
-        "Official index mapping download failed after "
-        f"{MAPPING_MAX_ATTEMPTS} attempts. "
-        f"Original URL: {MAPPING_URL}. "
+        "Both official mapping sources failed. "
         f"Last error: {last_error}"
     )
 
@@ -554,7 +552,9 @@ def build_index_ranking():
     for rank, row in enumerate(results, 1):
         row["Rank"] = rank
 
-    logging.info("All 25 index scans completed")
+    logging.info(
+        "All 25 index scans completed"
+    )
 
     return results
 
