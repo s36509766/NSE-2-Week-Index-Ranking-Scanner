@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from io import StringIO
+from urllib.parse import quote
 
 import requests
 import pandas as pd
@@ -26,9 +27,10 @@ HISTORY_URL = (
     "Backpage.aspx/getHistoricaldatatabletoString"
 )
 
+# ORIGINAL MAPPING URL - DO NOT CHANGE
 MAPPING_URL = (
-    "https://liveindexsa.niftyindices.com
-    /assets/json/IndexMapping.json"
+    "https://iislliveblob.niftyindices.com/"
+    "assets/json/IndexMapping.json"
 )
 
 logging.basicConfig(
@@ -148,8 +150,6 @@ def normalize(value):
 
 def tradingview_url(symbol):
 
-    from urllib.parse import quote
-
     return (
         "https://in.tradingview.com/chart/?symbol="
         + quote("NSE:" + symbol, safe="")
@@ -162,6 +162,8 @@ def tradingview_url(symbol):
 
 def get_official_index_names():
 
+    logging.info("Downloading official index mapping")
+
     response = SESSION.get(
         MAPPING_URL,
         timeout=30
@@ -171,9 +173,28 @@ def get_official_index_names():
 
     records = response.json()
 
+    if isinstance(records, dict):
+
+        records = records.get(
+            "data",
+            records.get("d", [])
+        )
+
+        if isinstance(records, str):
+            records = json.loads(records)
+
+    if not isinstance(records, list):
+
+        raise RuntimeError(
+            "Unexpected official index mapping format"
+        )
+
     official_names = set()
 
     for row in records:
+
+        if not isinstance(row, dict):
+            continue
 
         for field in (
             "Trading_Index_Name",
@@ -184,6 +205,17 @@ def get_official_index_names():
 
             if value:
                 official_names.add(normalize(value))
+
+    if not official_names:
+
+        raise RuntimeError(
+            "Official index mapping returned no names"
+        )
+
+    logging.info(
+        "Official index names loaded: %s",
+        len(official_names)
+    )
 
     return official_names
 
@@ -267,7 +299,7 @@ def get_index_history(index_name, start_date, end_date):
         None
     )
 
-    if not date_column or not close_column:
+    if date_column is None or close_column is None:
 
         raise RuntimeError(
             f"Missing history columns: {index_name}"
@@ -288,6 +320,7 @@ def get_index_history(index_name, start_date, end_date):
         df.dropna(subset=["DATE", "CLOSE"])
         .sort_values("DATE")
         .drop_duplicates("DATE")
+        .reset_index(drop=True)
     )
 
     if len(df) < 11:
@@ -346,6 +379,11 @@ def build_index_ranking():
             df.iloc[-11]["CLOSE"]
         )
 
+        if previous_close <= 0:
+            raise RuntimeError(
+                f"Invalid previous close: {index_name}"
+            )
+
         return_percent = (
             latest_close / previous_close - 1
         ) * 100
@@ -365,7 +403,7 @@ def build_index_ranking():
             ),
 
             "TradingView URL": tradingview_url(
-                index_name.title()
+                index_name
             ),
 
             "Last Updated IST": datetime.now(
@@ -376,14 +414,21 @@ def build_index_ranking():
 
         time.sleep(0.2)
 
+    if len(results) != 25:
+
+        raise RuntimeError(
+            "All 25 index rankings were not completed"
+        )
+
     results.sort(
         key=lambda x: x["2 Week Return %"],
         reverse=True
     )
 
     for rank, row in enumerate(results, 1):
-
         row["Rank"] = rank
+
+    logging.info("All 25 index scans completed")
 
     return results
 
@@ -401,7 +446,7 @@ def get_constituents(index_name):
     if not url:
 
         raise RuntimeError(
-            f"No verified free constituent CSV: {index_name}"
+            f"No configured public constituent CSV: {index_name}"
         )
 
     response = SESSION.get(
@@ -428,7 +473,7 @@ def get_constituents(index_name):
         None
     )
 
-    if not symbol_column:
+    if symbol_column is None:
 
         raise RuntimeError(
             f"SYMBOL column missing: {index_name}"
@@ -458,7 +503,61 @@ def get_constituents(index_name):
             f"No constituents: {index_name}"
         )
 
+    logging.info(
+        "%s constituents loaded: %s",
+        index_name,
+        len(symbols)
+    )
+
     return symbols
+
+
+# =====================================================
+# STOCK CLOSE DATA
+# =====================================================
+
+def extract_stock_close(data, ticker):
+
+    if data is None or data.empty:
+        return pd.Series(dtype=float)
+
+    try:
+
+        if isinstance(data.columns, pd.MultiIndex):
+
+            if ticker in data.columns.get_level_values(0):
+
+                close = data[ticker]["Close"]
+
+            elif ticker in data.columns.get_level_values(1):
+
+                close = data.xs(
+                    ticker,
+                    axis=1,
+                    level=1
+                )["Close"]
+
+            else:
+
+                return pd.Series(dtype=float)
+
+        else:
+
+            close = data["Close"]
+
+        if isinstance(close, pd.DataFrame):
+            close = close.iloc[:, 0]
+
+        close = pd.to_numeric(
+            close,
+            errors="coerce"
+        ).dropna()
+
+        return close
+
+    except Exception:
+
+        return pd.Series(dtype=float)
 
 
 # =====================================================
@@ -507,25 +606,14 @@ def build_top_stocks(index_rows):
 
         for symbol in symbols:
 
+            ticker = symbol + ".NS"
+
             try:
 
-                ticker = symbol + ".NS"
-
-                if isinstance(
-                    data.columns,
-                    pd.MultiIndex
-                ):
-
-                    close = data[ticker]["Close"].dropna()
-
-                else:
-
-                    close = data["Close"].dropna()
-
-                close = pd.to_numeric(
-                    close,
-                    errors="coerce"
-                ).dropna()
+                close = extract_stock_close(
+                    data,
+                    ticker
+                )
 
                 if len(close) < 201:
                     continue
@@ -533,6 +621,13 @@ def build_top_stocks(index_rows):
                 cmp = float(close.iloc[-1])
 
                 if cmp <= 10:
+                    continue
+
+                previous_close = float(
+                    close.iloc[-11]
+                )
+
+                if previous_close <= 0:
                     continue
 
                 ema200 = float(
@@ -543,7 +638,7 @@ def build_top_stocks(index_rows):
                 )
 
                 two_week_return = (
-                    cmp / float(close.iloc[-11]) - 1
+                    cmp / previous_close - 1
                 ) * 100
 
                 candidates.append({
@@ -598,6 +693,12 @@ def build_top_stocks(index_rows):
 
             output.append(row)
 
+        logging.info(
+            "%s: %s eligible stocks selected",
+            index_name,
+            min(8, len(candidates))
+        )
+
     return output
 
 
@@ -626,7 +727,6 @@ def update_google_sheet(index_rows, stock_rows=None):
     }
 
     if stock_rows is not None:
-
         payload["stockRows"] = stock_rows
 
     response = SESSION.post(
@@ -637,7 +737,12 @@ def update_google_sheet(index_rows, stock_rows=None):
 
     response.raise_for_status()
 
-    result = response.json()
+    try:
+        result = response.json()
+    except ValueError:
+        raise RuntimeError(
+            "Apps Script returned a non-JSON response"
+        )
 
     if not result.get("ok"):
 
