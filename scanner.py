@@ -38,10 +38,47 @@ MAPPING_URL = (
 MAPPING_MAX_ATTEMPTS = 3
 MAPPING_RETRY_DELAYS = [5, 10]
 
-logging.basicConfig(
-level=logging.INFO,
-format="%(asctime)s %(levelname)s %(message)s"
+=====================================================
+
+COLOR LOGGING STYLE
+
+=====================================================
+
+class ColoredFormatter(logging.Formatter):
+
+RESET = "\033[0m"
+
+COLORS = {
+    "DEBUG": "\033[36m",
+    "INFO": "\033[32m",
+    "WARNING": "\033[33m",
+    "ERROR": "\033[31m",
+    "CRITICAL": "\033[1;31m"
+}
+
+def format(self, record):
+
+    color = self.COLORS.get(
+        record.levelname,
+        self.RESET
+    )
+
+    message = super().format(record)
+
+    return f"{color}{message}{self.RESET}"
+
+handler = logging.StreamHandler()
+
+handler.setFormatter(
+ColoredFormatter(
+"%(asctime)s | %(levelname)s | %(message)s"
 )
+)
+
+logger = logging.getLogger()
+logger.handlers.clear()
+logger.addHandler(handler)
+logger.setLevel(logging.INFO)
 
 =====================================================
 
@@ -260,7 +297,6 @@ for attempt in range(1, MAPPING_MAX_ATTEMPTS + 1):
             error
         )
 
-        # Retry only server-side HTTP errors.
         if status_code is not None and status_code < 500:
             break
 
@@ -475,6 +511,7 @@ for index_name in INDEXES:
     )
 
     if previous_close <= 0:
+
         raise RuntimeError(
             f"Invalid previous close: {index_name}"
         )
@@ -838,7 +875,9 @@ response.raise_for_status()
 
 try:
     result = response.json()
+
 except ValueError:
+
     raise RuntimeError(
         "Apps Script returned a non-JSON response"
     )
@@ -894,5 +933,4 @@ logging.info(
 )
 
 if name == "main":
-
 main()
