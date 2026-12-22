@@ -27,8 +27,8 @@ HISTORY_URL = (
 )
 
 MAPPING_URL = (
-    "https://liveindexsa.niftyindices/"
-    "assets/json/IndexMapping.json"
+    "https://liveindexsa.niftyindices.com
+    /assets/json/IndexMapping.json"
 )
 
 logging.basicConfig(
