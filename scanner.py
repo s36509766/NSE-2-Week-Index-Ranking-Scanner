@@ -26,7 +26,7 @@ HISTORY_URL = (
 "Backpage.aspx/getHistoricaldatatabletoString"
 )
 
-ORIGINAL MAPPING URL - DO NOT CHANGE
+# ORIGINAL MAPPING URL - DO NOT CHANGE
 
 MAPPING_URL = (
 "https://iislliveblob.niftyindices.com/"
