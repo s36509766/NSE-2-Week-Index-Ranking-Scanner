@@ -27,7 +27,7 @@ HISTORY_URL = (
 )
 
 MAPPING_URL = (
-    "https://iislliveblob.niftyindices.com/"
+    "https://liveindexsa.niftyindices/"
     "assets/json/IndexMapping.json"
 )
 
