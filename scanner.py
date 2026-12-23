@@ -440,16 +440,7 @@ def get_index_history(
                     + response_text[:300]
                 )
 
-            try:
-
-                response_data = response.json()
-
-            except ValueError:
-
-                raise ValueError(
-                    "Historical API returned non-JSON response: "
-                    + response_text[:500]
-                )
+            response_data = response.json()
 
             records = parse_history_response(
                 response_data
@@ -614,11 +605,21 @@ def build_index_ranking():
         ) * 100
 
         results.append({
+
             "Index Name": index_name,
+
             "CMP": round(latest_close, 2),
+
             "Previous Close": round(previous_close, 2),
+
             "2 Week Return %": round(return_2week, 2),
-            "Date": current_date_string()
+
+            "Date": current_date_string(),
+
+            "Last Updated IST": current_date_string(),
+
+            "TradingView URL": tradingview_url(index_name)
+
         })
 
         time.sleep(0.3)
@@ -797,9 +798,7 @@ def build_top_stocks(index_rows):
 
     stock_results = []
 
-    top_indexes = index_rows[
-        :TOP_INDEX_COUNT
-    ]
+    top_indexes = index_rows[:TOP_INDEX_COUNT]
 
     for index_row in top_indexes:
 
@@ -812,8 +811,8 @@ def build_top_stocks(index_rows):
             index_name
         )
 
-        # Missing or unavailable official constituent
-        # source must not stop the remaining index scans.
+        # Skip only the index whose official
+        # constituent source is unavailable.
 
         try:
 
@@ -839,9 +838,8 @@ def build_top_stocks(index_rows):
             ]
 
             logging.info(
-                "Downloading %s stock histories for %s",
-                len(tickers),
-                index_name
+                "Downloading %s stock histories",
+                len(tickers)
             )
 
             data = yf.download(
@@ -857,7 +855,7 @@ def build_top_stocks(index_rows):
             if data is None or data.empty:
 
                 logging.warning(
-                    "Skipping %s: yfinance returned no data",
+                    "No stock data returned for %s",
                     index_name
                 )
 
@@ -866,7 +864,7 @@ def build_top_stocks(index_rows):
         except Exception as error:
 
             logging.error(
-                "Skipping %s: stock download failed: %s",
+                "Stock download failed for %s: %s",
                 index_name,
                 error
             )
@@ -923,15 +921,26 @@ def build_top_stocks(index_rows):
                 ) * 100
 
                 index_stock_results.append({
+
                     "Sector Rank": index_rank,
-                    "Sector/Index Name": index_name,
+
+                    # Exact Apps Script field name
+                    "Sector / Index Name": index_name,
+
                     "Date": current_date_string(),
+
                     "Symbol": symbol,
+
                     "CMP": round(cmp_price, 2),
+
                     "EMA 200": round(ema200, 2),
+
                     "CMP to EMA 200 %": round(cmp_to_ema, 2),
+
                     "2 Week Return %": round(return_2week, 2),
+
                     "TradingView URL": tradingview_url(symbol)
+
                 })
 
             except Exception as error:
@@ -998,10 +1007,15 @@ def update_google_sheet(
         )
 
     payload = {
+
         "action": "update",
+
         "token": API_TOKEN,
+
         "indexRows": index_rows,
+
         "stockUpdate": stock_rows is not None
+
     }
 
     if stock_rows is not None:
@@ -1042,6 +1056,16 @@ def update_google_sheet(
         "Google Sheets updated successfully"
     )
 
+    logging.info(
+        "Index rows updated: %s",
+        result.get("indexRows")
+    )
+
+    logging.info(
+        "Stock sheet updated: %s",
+        result.get("stockUpdated")
+    )
+
     return result
 
 
@@ -1060,11 +1084,11 @@ def main():
         current_date_string()
     )
 
-    # Step 1: Build index ranking
+    # STEP 1: INDEX RANKING
 
     index_rows = build_index_ranking()
 
-    # Step 2: Scan stocks
+    # STEP 2: STOCK SCAN
 
     stock_rows = None
 
@@ -1093,7 +1117,7 @@ def main():
 
         stock_rows = None
 
-    # Step 3: Update Google Sheets
+    # STEP 3: GOOGLE SHEETS UPDATE
 
     update_google_sheet(
         index_rows,
