@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
+from io import StringIO
 
 import requests
 import pandas as pd
@@ -21,10 +22,10 @@ TZ = ZoneInfo("Asia/Kolkata")
 API_TOKEN = os.getenv("API_TOKEN", "").strip()
 APPS_SCRIPT_URL = os.getenv("APPS_SCRIPT_WEB_APP_URL", "").strip()
 
-HISTORY_URL = (
-    "https://www.niftyindices.com/"
-    "Backpage.aspx/getHistoricaldatatabletoString"
-)
+HISTORY_URLS = [
+    "https://www.niftyindices.com/Backpage.aspx/getHistoricaldatatabletoString",
+    "https://www.niftyindices.com/BackPage/getHistoricaldatatabletoString"
+]
 
 MAPPING_URL = (
     "https://iislliveblob.niftyindices.com/"
@@ -40,7 +41,6 @@ MAPPING_MAX_ATTEMPTS = 3
 MAPPING_RETRY_DELAYS = [5, 10]
 
 TODAY = datetime.now(TZ).date()
-
 START_DATE = TODAY - timedelta(days=365)
 
 MIN_STOCK_PRICE = 10
@@ -94,8 +94,7 @@ INDEXES = [
 
 
 # =========================================================
-# CONSTITUENT URLS
-# Only configured official CSV sources are included.
+# OFFICIAL CONSTITUENT URLS
 # =========================================================
 
 CONSTITUENT_URLS = {
@@ -146,10 +145,10 @@ SESSION.headers.update({
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/131.0.0.0 Safari/537.36"
     ),
-    "Accept": "application/json, text/plain, */*",
-    "Content-Type": "application/json; charset=UTF-8",
+    "Accept": "application/json, text/javascript, */*; q=0.01",
+    "Content-Type": "application/json; charset=utf-8",
     "Origin": "https://www.niftyindices.com",
-    "Referer": "https://www.niftyindices.com/",
+    "Referer": "https://www.niftyindices.com/reports/historical-data",
     "X-Requested-With": "XMLHttpRequest"
 })
 
@@ -326,7 +325,7 @@ def get_official_index_names():
 
 
 # =========================================================
-# HISTORICAL DATA PARSER
+# HISTORICAL RESPONSE PARSER
 # =========================================================
 
 def parse_history_response(response_data):
@@ -337,14 +336,23 @@ def parse_history_response(response_data):
 
             response_data = response_data["d"]
 
-    if isinstance(response_data, str):
+            if isinstance(response_data, str):
 
-        response_data = json.loads(response_data)
+                response_data = json.loads(
+                    response_data
+                )
+
+    elif isinstance(response_data, str):
+
+        response_data = json.loads(
+            response_data
+        )
 
     if not isinstance(response_data, list):
 
         raise ValueError(
-            "Unexpected historical response format"
+            "Unexpected historical response format: "
+            + str(response_data)[:500]
         )
 
     return response_data
@@ -360,96 +368,182 @@ def get_index_history(
     end_date
 ):
 
-    inner_data = {
-        "name": index_name,
-        "startDate": start_date.strftime("%d-%b-%Y"),
-        "endDate": end_date.strftime("%d-%b-%Y"),
-        "indexName": index_name
-    }
+    start_text = start_date.strftime("%d-%b-%Y")
+    end_text = end_date.strftime("%d-%b-%Y")
+
+    # NIFTY API expects cinfo as a JSON-like string.
+    # Do not send a nested Python dictionary here.
+
+    cinfo = (
+        "{'name':'" + index_name +
+        "','startDate':'" + start_text +
+        "','endDate':'" + end_text +
+        "','indexName':'" + index_name + "'}"
+    )
 
     payload = {
-        "cinfo": json.dumps(inner_data)
+        "cinfo": cinfo
     }
 
-    response = SESSION.post(
-        HISTORY_URL,
-        json=payload,
-        timeout=(20, 60)
-    )
+    last_error = None
 
-    response.raise_for_status()
+    # Bootstrap session. Failure here is non-fatal.
+    try:
 
-    response_data = response.json()
-
-    records = parse_history_response(
-        response_data
-    )
-
-    df = pd.DataFrame(records)
-
-    if df.empty:
-
-        raise ValueError(
-            f"No historical data for {index_name}"
+        SESSION.get(
+            "https://www.niftyindices.com/reports/historical-data",
+            timeout=(5, 10)
         )
 
-    date_column = None
-    close_column = None
+    except Exception as error:
 
-    for column in df.columns:
-
-        col = normalize(column)
-
-        if col in [
-            "HISTORICALDATE",
-            "DATE"
-        ]:
-
-            date_column = column
-
-        if col in [
-            "CLOSE",
-            "CLOSING"
-        ]:
-
-            close_column = column
-
-    if date_column is None or close_column is None:
-
-        raise ValueError(
-            f"Required columns missing for {index_name}"
+        logging.warning(
+            "Historical page bootstrap warning: %s",
+            error
         )
 
-    df["Date"] = pd.to_datetime(
-        df[date_column],
-        errors="coerce"
+    for url in HISTORY_URLS:
+
+        try:
+
+            logging.info(
+                "Historical API request: %s",
+                url
+            )
+
+            response = SESSION.post(
+                url,
+                json=payload,
+                timeout=(20, 60)
+            )
+
+            response.raise_for_status()
+
+            response_text = response.text.strip()
+
+            if not response_text:
+
+                raise ValueError(
+                    "Historical API returned an empty response"
+                )
+
+            if (
+                response_text.startswith("<!DOCTYPE")
+                or response_text.startswith("<html")
+            ):
+
+                raise ValueError(
+                    "Historical API returned HTML instead of JSON: "
+                    + response_text[:300]
+                )
+
+            try:
+
+                response_data = response.json()
+
+            except ValueError:
+
+                raise ValueError(
+                    "Historical API returned non-JSON response: "
+                    + response_text[:500]
+                )
+
+            records = parse_history_response(
+                response_data
+            )
+
+            df = pd.DataFrame(records)
+
+            if df.empty:
+
+                raise ValueError(
+                    f"No historical data returned for {index_name}"
+                )
+
+            date_column = None
+            close_column = None
+
+            for column in df.columns:
+
+                col = normalize(column)
+
+                if col in [
+                    "HISTORICALDATE",
+                    "DATE"
+                ]:
+
+                    date_column = column
+
+                if col in [
+                    "CLOSE",
+                    "CLOSING"
+                ]:
+
+                    close_column = column
+
+            if date_column is None or close_column is None:
+
+                raise ValueError(
+                    f"Required columns missing for {index_name}. "
+                    f"Available columns: {list(df.columns)}"
+                )
+
+            df["Date"] = pd.to_datetime(
+                df[date_column],
+                errors="coerce"
+            )
+
+            df["Close"] = pd.to_numeric(
+                df[close_column].astype(str).str.replace(
+                    ",",
+                    "",
+                    regex=False
+                ),
+                errors="coerce"
+            )
+
+            df = df[
+                ["Date", "Close"]
+            ].dropna()
+
+            df = df.sort_values("Date")
+
+            df = df.drop_duplicates(
+                subset=["Date"],
+                keep="last"
+            )
+
+            df = df.reset_index(drop=True)
+
+            if len(df) < 11:
+
+                raise ValueError(
+                    f"Insufficient history for {index_name}: "
+                    f"{len(df)} records"
+                )
+
+            logging.info(
+                "%s: downloaded %s historical records",
+                index_name,
+                len(df)
+            )
+
+            return df
+
+        except Exception as error:
+
+            last_error = error
+
+            logging.error(
+                "Historical source failed for %s: %s",
+                index_name,
+                error
+            )
+
+    raise RuntimeError(
+        f"All historical API URLs failed for {index_name}. "
+        f"Last error: {last_error}"
     )
-
-    df["Close"] = pd.to_numeric(
-        df[close_column],
-        errors="coerce"
-    )
-
-    df = df[
-        ["Date", "Close"]
-    ].dropna()
-
-    df = df.sort_values("Date")
-
-    df = df.drop_duplicates(
-        subset=["Date"],
-        keep="last"
-    )
-
-    df = df.reset_index(drop=True)
-
-    if len(df) < 11:
-
-        raise ValueError(
-            f"Insufficient history for {index_name}"
-        )
-
-    return df
 
 
 # =========================================================
@@ -755,11 +849,9 @@ def build_top_stocks(index_rows):
                 )
 
                 if close is None:
-
                     continue
 
                 if len(close) < MIN_STOCK_HISTORY:
-
                     continue
 
                 cmp_price = float(
@@ -767,7 +859,6 @@ def build_top_stocks(index_rows):
                 )
 
                 if cmp_price <= MIN_STOCK_PRICE:
-
                     continue
 
                 previous_close = float(
@@ -775,7 +866,6 @@ def build_top_stocks(index_rows):
                 )
 
                 if previous_close <= 0:
-
                     continue
 
                 ema200 = float(
