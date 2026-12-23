@@ -5,7 +5,6 @@ import time
 import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from io import StringIO
 from urllib.parse import quote
 
 import requests
@@ -13,9 +12,9 @@ import pandas as pd
 import yfinance as yf
 
 
-# =====================================================
+# =========================================================
 # CONFIGURATION
-# =====================================================
+# =========================================================
 
 TZ = ZoneInfo("Asia/Kolkata")
 
@@ -27,14 +26,10 @@ HISTORY_URL = (
     "Backpage.aspx/getHistoricaldatatabletoString"
 )
 
-# ORIGINAL MAPPING URL - DO NOT CHANGE
-
 MAPPING_URL = (
     "https://iislliveblob.niftyindices.com/"
     "assets/json/IndexMapping.json"
 )
-
-# FALLBACK MAPPING URL
 
 MAPPING_FALLBACK_URL = (
     "https://liveindexsa.niftyindices.com/"
@@ -44,52 +39,30 @@ MAPPING_FALLBACK_URL = (
 MAPPING_MAX_ATTEMPTS = 3
 MAPPING_RETRY_DELAYS = [5, 10]
 
+TODAY = datetime.now(TZ).date()
 
-# =====================================================
-# COLOR LOGGING
-# =====================================================
+START_DATE = TODAY - timedelta(days=365)
 
-class ColoredFormatter(logging.Formatter):
+MIN_STOCK_PRICE = 10
+MIN_STOCK_HISTORY = 201
 
-    RESET = "\033[0m"
-
-    COLORS = {
-        "DEBUG": "\033[36m",
-        "INFO": "\033[32m",
-        "WARNING": "\033[33m",
-        "ERROR": "\033[31m",
-        "CRITICAL": "\033[1;31m"
-    }
-
-    def format(self, record):
-
-        color = self.COLORS.get(
-            record.levelname,
-            self.RESET
-        )
-
-        message = super().format(record)
-
-        return f"{color}{message}{self.RESET}"
+TOP_INDEX_COUNT = 8
+TOP_STOCKS_PER_INDEX = 8
 
 
-handler = logging.StreamHandler()
+# =========================================================
+# LOGGING
+# =========================================================
 
-handler.setFormatter(
-    ColoredFormatter(
-        "%(asctime)s | %(levelname)s | %(message)s"
-    )
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(message)s"
 )
 
-logger = logging.getLogger()
-logger.handlers.clear()
-logger.addHandler(handler)
-logger.setLevel(logging.INFO)
 
-
-# =====================================================
-# INDEX LIST
-# =====================================================
+# =========================================================
+# NIFTY INDICES
+# =========================================================
 
 INDEXES = [
     "NIFTY IT",
@@ -120,106 +93,114 @@ INDEXES = [
 ]
 
 
-# =====================================================
-# OFFICIAL CONSTITUENT CSV SOURCES
-# =====================================================
+# =========================================================
+# CONSTITUENT URLS
+# Only configured official CSV sources are included.
+# =========================================================
 
 CONSTITUENT_URLS = {
-
     "NIFTY IT":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftyitlist.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_niftyitlist.csv",
 
     "NIFTY PRIVATE BANK":
-    "https://www.niftyindices.com/IndexConstituent/ind_nifty_privatebanklist.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_nifty_privatebanklist.csv",
 
     "NIFTY BANK":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftybanklist.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_niftybanklist.csv",
 
     "NIFTY FMCG":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftyfmcglist.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_niftyfmcglist.csv",
 
     "NIFTY SERVICES SECTOR":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftyservicelist.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_niftyservicelist.csv",
 
     "NIFTY NEXT 50":
-    "https://nsearchives.nseindia.com/content/indices/ind_niftynext50list.csv",
+        "https://nsearchives.nseindia.com/content/indices/ind_niftynext50list.csv",
 
     "NIFTY MNC":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftymnclist.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_niftymnclist.csv",
 
     "NIFTY MIDCAP 100":
-    "https://nsearchives.nseindia.com/content/indices/ind_niftymidcap100list.csv",
+        "https://nsearchives.nseindia.com/content/indices/ind_niftymidcap100list.csv",
 
     "NIFTY PHARMA":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftypharmalist.csv",
-
-    "NIFTY MIDSMALL HEALTHCARE":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftymidsmallhealthcare_list.csv",
-
-    "NIFTY SMALLCAP250 MOMENTUM QUALITY 100":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftySmallcap250MomentumQuality100_list.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_niftypharmalist.csv",
 
     "NIFTY FINANCIAL SERVICES 25/50":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftyfinancelist.csv",
+        "https://www.niftyindices.com/IndexConstituent/ind_niftyfinancelist.csv",
 
     "NIFTY ENERGY":
-    "https://www.niftyindices.com/IndexConstituent/ind_niftyenergylist.csv"
-
+        "https://www.niftyindices.com/IndexConstituent/ind_niftyenergylist.csv"
 }
 
 
-# =====================================================
-# SESSION
-# =====================================================
+# =========================================================
+# HTTP SESSION
+# =========================================================
 
 SESSION = requests.Session()
 
 SESSION.headers.update({
-    "User-Agent": "Mozilla/5.0 Chrome/131.0 Safari/537.36",
-    "Accept": "application/json, text/javascript, */*",
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/json, text/plain, */*",
     "Content-Type": "application/json; charset=UTF-8",
     "Origin": "https://www.niftyindices.com",
-    "Referer": "https://www.niftyindices.com/reports/historical-data",
+    "Referer": "https://www.niftyindices.com/",
     "X-Requested-With": "XMLHttpRequest"
 })
 
 
-# =====================================================
-# HELPERS
-# =====================================================
+# =========================================================
+# GENERAL HELPERS
+# =========================================================
 
 def normalize(value):
 
     return re.sub(
         r"\s+",
         " ",
-        str(value or "").strip()
-    ).upper()
+        str(value).strip().upper()
+    )
 
 
 def tradingview_url(symbol):
 
     return (
-        "https://in.tradingview.com/chart/?symbol="
-        + quote("NSE:" + symbol, safe="")
+        "https://in.tradingview.com/chart/"
+        "?symbol=NSE%3A"
+        + quote(str(symbol).strip())
     )
 
 
-# =====================================================
-# MAPPING RESPONSE PARSER
-# =====================================================
+def current_date_string():
+
+    return datetime.now(TZ).strftime("%d-%m-%Y")
+
+
+# =========================================================
+# OFFICIAL INDEX MAPPING
+# =========================================================
 
 def parse_mapping_records(records):
 
     if isinstance(records, dict):
 
-        records = records.get(
-            "data",
-            records.get("d", records)
-        )
+        if "data" in records:
+            records = records["data"]
 
-        if isinstance(records, str):
-            records = json.loads(records)
+        elif "d" in records:
+            records = records["d"]
+
+        else:
+            records = list(records.values())
+
+    if isinstance(records, str):
+
+        records = json.loads(records)
 
     if isinstance(records, dict):
 
@@ -227,39 +208,38 @@ def parse_mapping_records(records):
 
     if not isinstance(records, list):
 
-        raise RuntimeError(
+        raise ValueError(
             "Unexpected official mapping format"
         )
 
     official_names = set()
 
-    for row in records:
+    for item in records:
 
-        if not isinstance(row, dict):
+        if not isinstance(item, dict):
             continue
 
-        for field in (
+        for key in [
             "Trading_Index_Name",
             "Index_long_name"
-        ):
+        ]:
 
-            value = row.get(field)
+            value = item.get(key)
 
             if value:
-                official_names.add(normalize(value))
+
+                official_names.add(
+                    normalize(value)
+                )
 
     if not official_names:
 
-        raise RuntimeError(
-            "Official mapping returned no index names"
+        raise ValueError(
+            "No official index names found in mapping"
         )
 
     return official_names
 
-
-# =====================================================
-# OFFICIAL INDEX NAME VALIDATION
-# =====================================================
 
 def get_official_index_names():
 
@@ -297,10 +277,9 @@ def get_official_index_names():
 
                 response.raise_for_status()
 
-               records = json.loads(
-               response.content.decode("utf-8-sig
-               ")
-               )
+                records = json.loads(
+                    response.content.decode("utf-8-sig")
+                )
 
                 official_names = parse_mapping_records(
                     records
@@ -346,9 +325,9 @@ def get_official_index_names():
     )
 
 
-# =====================================================
-# INDEX HISTORY
-# =====================================================
+# =========================================================
+# HISTORICAL DATA PARSER
+# =========================================================
 
 def parse_history_response(response_data):
 
@@ -358,19 +337,28 @@ def parse_history_response(response_data):
 
             response_data = response_data["d"]
 
-            if isinstance(response_data, str):
-                response_data = json.loads(response_data)
+    if isinstance(response_data, str):
+
+        response_data = json.loads(response_data)
 
     if not isinstance(response_data, list):
 
-        raise RuntimeError(
-            "Unexpected NSE index history response"
+        raise ValueError(
+            "Unexpected historical response format"
         )
 
     return response_data
 
 
-def get_index_history(index_name, start_date, end_date):
+# =========================================================
+# INDEX HISTORICAL DATA
+# =========================================================
+
+def get_index_history(
+    index_name,
+    start_date,
+    end_date
+):
 
     inner_data = {
         "name": index_name,
@@ -380,207 +368,212 @@ def get_index_history(index_name, start_date, end_date):
     }
 
     payload = {
-        "cinfo": str(inner_data)
+        "cinfo": json.dumps(inner_data)
     }
 
     response = SESSION.post(
         HISTORY_URL,
         json=payload,
-        timeout=40
+        timeout=(20, 60)
     )
 
     response.raise_for_status()
 
+    response_data = response.json()
+
     records = parse_history_response(
-        response.json()
+        response_data
     )
-
-    if not records:
-
-        raise RuntimeError(
-            f"No history available: {index_name}"
-        )
 
     df = pd.DataFrame(records)
 
-    date_column = next(
-        (
-            col for col in df.columns
-            if normalize(col) in (
-                "HISTORICALDATE",
-                "DATE"
-            )
-        ),
-        None
-    )
+    if df.empty:
 
-    close_column = next(
-        (
-            col for col in df.columns
-            if normalize(col) in (
-                "CLOSE",
-                "CLOSING"
-            )
-        ),
-        None
-    )
+        raise ValueError(
+            f"No historical data for {index_name}"
+        )
+
+    date_column = None
+    close_column = None
+
+    for column in df.columns:
+
+        col = normalize(column)
+
+        if col in [
+            "HISTORICALDATE",
+            "DATE"
+        ]:
+
+            date_column = column
+
+        if col in [
+            "CLOSE",
+            "CLOSING"
+        ]:
+
+            close_column = column
 
     if date_column is None or close_column is None:
 
-        raise RuntimeError(
-            f"Missing history columns: {index_name}"
+        raise ValueError(
+            f"Required columns missing for {index_name}"
         )
 
-    df["DATE"] = pd.to_datetime(
+    df["Date"] = pd.to_datetime(
         df[date_column],
-        errors="coerce",
-        dayfirst=True
-    )
-
-    df["CLOSE"] = pd.to_numeric(
-        df[close_column].astype(str).str.replace(",", ""),
         errors="coerce"
     )
 
-    df = (
-        df.dropna(subset=["DATE", "CLOSE"])
-        .sort_values("DATE")
-        .drop_duplicates("DATE")
-        .reset_index(drop=True)
+    df["Close"] = pd.to_numeric(
+        df[close_column],
+        errors="coerce"
     )
+
+    df = df[
+        ["Date", "Close"]
+    ].dropna()
+
+    df = df.sort_values("Date")
+
+    df = df.drop_duplicates(
+        subset=["Date"],
+        keep="last"
+    )
+
+    df = df.reset_index(drop=True)
 
     if len(df) < 11:
 
-        raise RuntimeError(
-            f"Insufficient trading sessions: {index_name}"
+        raise ValueError(
+            f"Insufficient history for {index_name}"
         )
 
     return df
 
 
-# =====================================================
-# BUILD INDEX RANKING
-# =====================================================
+# =========================================================
+# INDEX RANKING
+# =========================================================
 
 def build_index_ranking():
 
+    logging.info(
+        "Downloading official index mapping"
+    )
+
     official_names = get_official_index_names()
 
-    missing = [
-        name for name in INDEXES
-        if normalize(name) not in official_names
-    ]
+    missing_indexes = []
 
-    if missing:
+    for index_name in INDEXES:
+
+        if normalize(index_name) not in official_names:
+
+            missing_indexes.append(index_name)
+
+    if missing_indexes:
 
         raise RuntimeError(
-            "Official mapping missing these names: "
-            + ", ".join(missing)
+            "Official mapping missing these indexes: "
+            + ", ".join(missing_indexes)
         )
 
-    today = datetime.now(TZ).date()
-
-    start_date = today - timedelta(days=365)
+    logging.info(
+        "Official mapping verification successful"
+    )
 
     results = []
 
     for index_name in INDEXES:
 
         logging.info(
-            "Scanning index: %s",
+            "Downloading history: %s",
             index_name
         )
 
         df = get_index_history(
             index_name,
-            start_date,
-            today
+            START_DATE,
+            TODAY
         )
 
         latest_close = float(
-            df.iloc[-1]["CLOSE"]
+            df.iloc[-1]["Close"]
         )
 
         previous_close = float(
-            df.iloc[-11]["CLOSE"]
+            df.iloc[-11]["Close"]
         )
 
         if previous_close <= 0:
 
-            raise RuntimeError(
+            raise ValueError(
                 f"Invalid previous close: {index_name}"
             )
 
-        return_percent = (
-            latest_close / previous_close - 1
+        return_2week = (
+            (latest_close / previous_close) - 1
         ) * 100
 
         results.append({
-
-            "Index Name": index_name.title(),
-
-            "CMP": round(
-                latest_close,
-                2
-            ),
-
-            "2 Week Return %": round(
-                return_percent,
-                2
-            ),
-
-            "TradingView URL": tradingview_url(
-                index_name
-            ),
-
-            "Last Updated IST": datetime.now(
-                TZ
-            ).strftime("%d-%m-%Y %H:%M:%S")
-
+            "Index Name": index_name,
+            "CMP": round(latest_close, 2),
+            "Previous Close": round(previous_close, 2),
+            "2 Week Return %": round(return_2week, 2),
+            "Date": current_date_string()
         })
 
-        time.sleep(0.2)
+        time.sleep(0.3)
 
-    if len(results) != 25:
+    ranking = pd.DataFrame(results)
 
-        raise RuntimeError(
-            "All 25 index rankings were not completed"
-        )
-
-    results.sort(
-        key=lambda x: x["2 Week Return %"],
-        reverse=True
+    ranking = ranking.sort_values(
+        "2 Week Return %",
+        ascending=False
     )
 
-    for rank, row in enumerate(results, 1):
-        row["Rank"] = rank
+    ranking = ranking.reset_index(drop=True)
+
+    ranking.insert(
+        0,
+        "Rank",
+        range(1, len(ranking) + 1)
+    )
 
     logging.info(
-        "All 25 index scans completed"
+        "Index ranking completed: %s indexes",
+        len(ranking)
     )
 
-    return results
+    return ranking.to_dict(
+        orient="records"
+    )
 
 
-# =====================================================
-# OFFICIAL CONSTITUENTS
-# =====================================================
+# =========================================================
+# INDEX CONSTITUENTS
+# =========================================================
 
 def get_constituents(index_name):
 
-    url = CONSTITUENT_URLS.get(
-        normalize(index_name)
-    )
+    if index_name not in CONSTITUENT_URLS:
 
-    if not url:
-
-        raise RuntimeError(
-            f"No configured public constituent CSV: {index_name}"
+        raise ValueError(
+            "No configured official constituent CSV "
+            f"for {index_name}"
         )
+
+    url = CONSTITUENT_URLS[index_name]
+
+    logging.info(
+        "Downloading constituents: %s",
+        index_name
+    )
 
     response = SESSION.get(
         url,
-        timeout=30
+        timeout=(20, 60)
     )
 
     response.raise_for_status()
@@ -594,121 +587,132 @@ def get_constituents(index_name):
         )
     )
 
-    symbol_column = next(
-        (
-            col for col in df.columns
-            if normalize(col) == "SYMBOL"
-        ),
-        None
-    )
+    symbol_column = None
+
+    for column in df.columns:
+
+        if normalize(column) == "SYMBOL":
+
+            symbol_column = column
+            break
 
     if symbol_column is None:
 
-        raise RuntimeError(
-            f"SYMBOL column missing: {index_name}"
+        raise ValueError(
+            f"SYMBOL column missing for {index_name}"
         )
 
-    symbols = sorted(
-        set(
-            df[symbol_column]
-            .dropna()
-            .astype(str)
-            .str.strip()
-            .str.upper()
-        )
-    )
+    symbols = []
 
-    symbols = [
-        symbol for symbol in symbols
+    for symbol in df[symbol_column].dropna():
+
+        symbol = normalize(symbol)
+
         if re.fullmatch(
             r"[A-Z0-9&.-]+",
             symbol
-        )
-    ]
+        ):
+
+            symbols.append(symbol)
+
+    symbols = sorted(
+        set(symbols)
+    )
 
     if not symbols:
 
-        raise RuntimeError(
-            f"No constituents: {index_name}"
+        raise ValueError(
+            f"No constituents found for {index_name}"
         )
-
-    logging.info(
-        "%s constituents loaded: %s",
-        index_name,
-        len(symbols)
-    )
 
     return symbols
 
 
-# =====================================================
-# STOCK CLOSE DATA
-# =====================================================
+# =========================================================
+# YFINANCE DATA EXTRACTION
+# =========================================================
 
-def extract_stock_close(data, ticker):
+def extract_stock_close(
+    data,
+    ticker
+):
 
     if data is None or data.empty:
-        return pd.Series(dtype=float)
 
-    try:
+        return None
 
-        if isinstance(data.columns, pd.MultiIndex):
+    close_data = None
 
-            if ticker in data.columns.get_level_values(0):
+    if isinstance(
+        data.columns,
+        pd.MultiIndex
+    ):
 
-                close = data[ticker]["Close"]
+        level0 = data.columns.get_level_values(0)
+        level1 = data.columns.get_level_values(1)
 
-            elif ticker in data.columns.get_level_values(1):
+        if ticker in level0:
 
-                close = data.xs(
-                    ticker,
-                    axis=1,
-                    level=1
-                )["Close"]
+            close_data = data[ticker]["Close"]
 
-            else:
+        elif ticker in level1:
 
-                return pd.Series(dtype=float)
+            close_data = data.xs(
+                ticker,
+                axis=1,
+                level=1
+            )["Close"]
 
-        else:
+    else:
 
-            close = data["Close"]
+        if "Close" in data.columns:
 
-        if isinstance(close, pd.DataFrame):
-            close = close.iloc[:, 0]
+            close_data = data["Close"]
 
-        close = pd.to_numeric(
-            close,
-            errors="coerce"
-        ).dropna()
+    if close_data is None:
 
-        return close
+        return None
 
-    except Exception:
+    if isinstance(
+        close_data,
+        pd.DataFrame
+    ):
 
-        return pd.Series(dtype=float)
+        close_data = close_data.iloc[:, 0]
+
+    close_data = pd.to_numeric(
+        close_data,
+        errors="coerce"
+    ).dropna()
+
+    if close_data.empty:
+
+        return None
+
+    return close_data
 
 
-# =====================================================
-# TOP 8 STOCKS PER TOP 8 INDEX
-# =====================================================
+# =========================================================
+# TOP STOCKS FROM TOP 8 INDEXES
+# =========================================================
 
 def build_top_stocks(index_rows):
 
-    output = []
+    stock_results = []
 
-    current_date = datetime.now(
-        TZ
-    ).strftime("%d-%m-%Y")
+    top_indexes = index_rows[
+        :TOP_INDEX_COUNT
+    ]
 
-    for index_row in index_rows[:8]:
+    for index_row in top_indexes:
 
-        index_name = normalize(
-            index_row["Index Name"]
-        )
+        index_name = index_row["Index Name"]
+
+        index_rank = index_row["Rank"]
 
         logging.info(
-            "Scanning stocks: %s",
+            "Scanning stocks for Rank %s: %s",
+            index_rank,
             index_name
         )
 
@@ -721,8 +725,13 @@ def build_top_stocks(index_rows):
             for symbol in symbols
         ]
 
+        logging.info(
+            "Downloading %s stock histories",
+            len(tickers)
+        )
+
         data = yf.download(
-            tickers,
+            tickers=tickers,
             period="1y",
             interval="1d",
             auto_adjust=True,
@@ -731,11 +740,12 @@ def build_top_stocks(index_rows):
             progress=False
         )
 
-        candidates = []
+        index_stock_results = []
 
-        for symbol in symbols:
-
-            ticker = symbol + ".NS"
+        for symbol, ticker in zip(
+            symbols,
+            tickers
+        ):
 
             try:
 
@@ -744,12 +754,20 @@ def build_top_stocks(index_rows):
                     ticker
                 )
 
-                if len(close) < 201:
+                if close is None:
+
                     continue
 
-                cmp = float(close.iloc[-1])
+                if len(close) < MIN_STOCK_HISTORY:
 
-                if cmp <= 10:
+                    continue
+
+                cmp_price = float(
+                    close.iloc[-1]
+                )
+
+                if cmp_price <= MIN_STOCK_PRICE:
+
                     continue
 
                 previous_close = float(
@@ -757,6 +775,7 @@ def build_top_stocks(index_rows):
                 )
 
                 if previous_close <= 0:
+
                     continue
 
                 ema200 = float(
@@ -766,38 +785,24 @@ def build_top_stocks(index_rows):
                     ).mean().iloc[-1]
                 )
 
-                two_week_return = (
-                    cmp / previous_close - 1
+                return_2week = (
+                    (cmp_price / previous_close) - 1
                 ) * 100
 
-                candidates.append({
+                cmp_to_ema = (
+                    (cmp_price / ema200) - 1
+                ) * 100
 
-                    "Sector Rank": index_row["Rank"],
-
-                    "Sector / Index Name":
-                    index_row["Index Name"],
-
-                    "Date": current_date,
-
+                index_stock_results.append({
+                    "Sector Rank": index_rank,
+                    "Sector/Index Name": index_name,
+                    "Date": current_date_string(),
                     "Symbol": symbol,
-
-                    "CMP": round(cmp, 2),
-
+                    "CMP": round(cmp_price, 2),
                     "EMA 200": round(ema200, 2),
-
-                    "CMP to EMA 200 %": round(
-                        (cmp / ema200 - 1) * 100,
-                        2
-                    ),
-
-                    "2 Week Return %": round(
-                        two_week_return,
-                        2
-                    ),
-
-                    "TradingView URL":
-                    tradingview_url(symbol)
-
+                    "CMP to EMA 200 %": round(cmp_to_ema, 2),
+                    "2 Week Return %": round(return_2week, 2),
+                    "TradingView URL": tradingview_url(symbol)
                 })
 
             except Exception as error:
@@ -808,88 +813,110 @@ def build_top_stocks(index_rows):
                     error
                 )
 
-        candidates.sort(
+        index_stock_results.sort(
             key=lambda x: x["2 Week Return %"],
             reverse=True
         )
 
-        for rank, row in enumerate(
-            candidates[:8],
-            1
+        top_stocks = index_stock_results[
+            :TOP_STOCKS_PER_INDEX
+        ]
+
+        for rank, stock in enumerate(
+            top_stocks,
+            start=1
         ):
 
-            row["Stock Rank"] = rank
+            stock["Stock Rank"] = rank
 
-            output.append(row)
+            stock_results.append(stock)
 
         logging.info(
-            "%s: %s eligible stocks selected",
+            "%s: selected %s stocks",
             index_name,
-            min(8, len(candidates))
+            len(top_stocks)
         )
 
-    return output
+    logging.info(
+        "Total selected stocks: %s",
+        len(stock_results)
+    )
+
+    return stock_results
 
 
-# =====================================================
-# GOOGLE SHEET UPDATE
-# =====================================================
+# =========================================================
+# GOOGLE SHEETS UPDATE
+# =========================================================
 
-def update_google_sheet(index_rows, stock_rows=None):
+def update_google_sheet(
+    index_rows,
+    stock_rows=None
+):
 
-    if not API_TOKEN or not APPS_SCRIPT_URL:
+    if not API_TOKEN:
 
         raise RuntimeError(
-            "Missing API_TOKEN or APPS_SCRIPT_WEB_APP_URL"
+            "Missing GitHub Secret: API_TOKEN"
+        )
+
+    if not APPS_SCRIPT_URL:
+
+        raise RuntimeError(
+            "Missing GitHub Secret: APPS_SCRIPT_WEB_APP_URL"
         )
 
     payload = {
-
         "action": "update",
-
         "token": API_TOKEN,
-
         "indexRows": index_rows,
-
         "stockUpdate": stock_rows is not None
-
     }
 
     if stock_rows is not None:
+
         payload["stockRows"] = stock_rows
 
-    response = SESSION.post(
+    logging.info(
+        "Sending data to Google Sheets"
+    )
+
+    response = requests.post(
         APPS_SCRIPT_URL,
         json=payload,
-        timeout=60
+        timeout=(20, 120)
     )
 
     response.raise_for_status()
 
     try:
+
         result = response.json()
 
-    except ValueError:
+    except Exception:
 
         raise RuntimeError(
-            "Apps Script returned a non-JSON response"
+            "Apps Script returned invalid JSON: "
+            + response.text[:500]
         )
 
-    if not result.get("ok"):
+    if not result.get("ok", False):
 
         raise RuntimeError(
-            f"Apps Script error: {result}"
+            "Google Sheets update failed: "
+            + str(result)
         )
 
     logging.info(
-        "Google Sheet updated: %s",
-        result
+        "Google Sheets updated successfully"
     )
 
+    return result
 
-# =====================================================
+
+# =========================================================
 # MAIN
-# =====================================================
+# =========================================================
 
 def main():
 
@@ -897,8 +924,16 @@ def main():
         "NSE 2 Week Index Ranking Scanner Started"
     )
 
-    # All 25 indices must succeed before posting.
+    logging.info(
+        "Date: %s",
+        current_date_string()
+    )
+
+    # Step 1: Build index ranking
+
     index_rows = build_index_ranking()
+
+    # Step 2: Scan stocks
 
     stock_rows = None
 
@@ -908,12 +943,26 @@ def main():
             index_rows
         )
 
+        if not stock_rows:
+
+            raise ValueError(
+                "No stock rows generated"
+            )
+
     except Exception as error:
 
-        logging.warning(
-            "Top 8 Stocks not updated; old sheet data preserved: %s",
+        logging.error(
+            "Stock scan failed: %s",
             error
         )
+
+        logging.warning(
+            "Existing stock sheet data will be preserved"
+        )
+
+        stock_rows = None
+
+    # Step 3: Update Google Sheets
 
     update_google_sheet(
         index_rows,
@@ -921,13 +970,14 @@ def main():
     )
 
     logging.info(
-        "Scanner completed successfully"
+        "NSE 2 Week Index Ranking Scanner Completed"
     )
 
 
-# =====================================================
-# START
-# =====================================================
+# =========================================================
+# ENTRY POINT
+# =========================================================
 
 if __name__ == "__main__":
+
     main()
