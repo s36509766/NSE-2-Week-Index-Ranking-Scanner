@@ -168,10 +168,17 @@ def normalize(value):
 
 def tradingview_url(symbol):
 
+    symbol = str(symbol).strip().upper()
+
+    encoded_symbol = quote(
+        symbol,
+        safe=""
+    )
+
     return (
         "https://in.tradingview.com/chart/"
         "?symbol=NSE%3A"
-        + quote(str(symbol).strip())
+        + encoded_symbol
     )
 
 
@@ -371,9 +378,6 @@ def get_index_history(
     start_text = start_date.strftime("%d-%b-%Y")
     end_text = end_date.strftime("%d-%b-%Y")
 
-    # NIFTY API expects cinfo as a JSON-like string.
-    # Do not send a nested Python dictionary here.
-
     cinfo = (
         "{'name':'" + index_name +
         "','startDate':'" + start_text +
@@ -387,7 +391,6 @@ def get_index_history(
 
     last_error = None
 
-    # Bootstrap session. Failure here is non-fatal.
     try:
 
         SESSION.get(
@@ -801,7 +804,6 @@ def build_top_stocks(index_rows):
     for index_row in top_indexes:
 
         index_name = index_row["Index Name"]
-
         index_rank = index_row["Rank"]
 
         logging.info(
@@ -810,29 +812,66 @@ def build_top_stocks(index_rows):
             index_name
         )
 
-        symbols = get_constituents(
-            index_name
-        )
+        # Missing or unavailable official constituent
+        # source must not stop the remaining index scans.
 
-        tickers = [
-            symbol + ".NS"
-            for symbol in symbols
-        ]
+        try:
 
-        logging.info(
-            "Downloading %s stock histories",
-            len(tickers)
-        )
+            symbols = get_constituents(
+                index_name
+            )
 
-        data = yf.download(
-            tickers=tickers,
-            period="1y",
-            interval="1d",
-            auto_adjust=True,
-            group_by="ticker",
-            threads=True,
-            progress=False
-        )
+        except Exception as error:
+
+            logging.error(
+                "Skipping %s: official constituents unavailable: %s",
+                index_name,
+                error
+            )
+
+            continue
+
+        try:
+
+            tickers = [
+                symbol + ".NS"
+                for symbol in symbols
+            ]
+
+            logging.info(
+                "Downloading %s stock histories for %s",
+                len(tickers),
+                index_name
+            )
+
+            data = yf.download(
+                tickers=tickers,
+                period="1y",
+                interval="1d",
+                auto_adjust=True,
+                group_by="ticker",
+                threads=True,
+                progress=False
+            )
+
+            if data is None or data.empty:
+
+                logging.warning(
+                    "Skipping %s: yfinance returned no data",
+                    index_name
+                )
+
+                continue
+
+        except Exception as error:
+
+            logging.error(
+                "Skipping %s: stock download failed: %s",
+                index_name,
+                error
+            )
+
+            continue
 
         index_stock_results = []
 
@@ -926,6 +965,8 @@ def build_top_stocks(index_rows):
             index_name,
             len(top_stocks)
         )
+
+        time.sleep(0.5)
 
     logging.info(
         "Total selected stocks: %s",
