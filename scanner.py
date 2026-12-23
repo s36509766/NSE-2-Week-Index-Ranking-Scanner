@@ -297,10 +297,10 @@ def get_official_index_names():
 
                 response.raise_for_status()
 
-                records = json.loads(
-    response.content.decode("utf-8-sig
-    ")
-    )
+               records = json.loads(
+               response.content.decode("utf-8-sig
+               ")
+               )
 
                 official_names = parse_mapping_records(
                     records
